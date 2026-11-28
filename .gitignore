@@ -1,0 +1,17 @@
+# Generated outputs (created by config_global.R on first run)
+output/
+raw_downloads/
+
+# Local verification artefacts (not part of the repository)
+_verify/
+*.log
+
+# R / OS temporaries
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
+.DS_Store
+Thumbs.db
+# Stray default-device PDF spawned by print() under Rscript (real output is via ggsave)
+Rplots*.pdf
