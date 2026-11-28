@@ -8,7 +8,7 @@
 ## Overview
 
 The study identifies compound drought-heatwave (CDHW) events for 366
-prefecture-level Chinese cities over 1980-2100, quantifies three event metrics
+Chinese cities over 1980-2100, quantifies three event metrics
 (frequency, duration, severity), estimates population exposure and its
 inter-city Gini inequality, and decomposes the climate, population and
 urbanisation drivers with factor separation (Stein & Alpert 1993).
@@ -55,7 +55,7 @@ config/              All paths and method parameters (config_global.R), GCM list
                      truncated city-name dictionary, 366-city reference list,
                      R package version table
 data/
-  shapefile/         Prefecture-level city boundaries (source below)
+  shapefile/         City boundaries (source below)
   processed/         Analysis-ready data shipped with the repository:
                      ERA5 fixed thresholds, ERA5 three metrics 1980-2022,
                      10-model-mean historical metrics 1980-2014, future
@@ -83,21 +83,21 @@ LICENSE / .gitignore
 
 ## City universe
 
-**366 prefecture-level cities** define the analysis universe. The authoritative
+**366 cities** define the analysis universe. The authoritative
 list is `config/era5_reference_366_cities.csv` (one city per line, no header;
 step 04 reads it with `readLines`). Every result table shipped in
 `data/processed/` has exactly 366 rows and uses those city names as join keys.
 
 Supporting files are supersets and are not result tables: the boundary
-shapefile contains 375 features (including non-prefecture-level features),
+shapefile contains 375 features (including non-city features),
 `config/awc_china_city.csv` has 375 rows, and `config/city_lon_lat.csv` has
 370 rows. They are used for area weighting / lookups only; rows outside the
 366-city list never enter a reported result. `config/city_lon_lat.csv` is the
 source of city coordinates; `config/city_code_lookup.csv` (367 rows) is a
 compact identity lookup holding only `city / prov / mprov / mcity`, used by
 steps 02-04 to attach province and station codes. The city-name repair
-dictionary (`config/city_name_fix.R`) restores long autonomous-prefecture
-names truncated to six characters by the shapefile.
+dictionary (`config/city_name_fix.R`) restores long names of autonomous areas
+truncated to six characters by the shapefile.
 
 ## Data sources
 
@@ -113,7 +113,7 @@ All original inputs are public and are **not** redistributed here; see
   Information Services ("Tianditu") administrative-division download service,
   https://cloudcenter.tianditu.gov.cn/administrativeDivision,
   map approval number **GS(2024)0650**. `data/shapefile/city_merge1.*` is the
-  prefecture-level merge derived from it; boundary geometry is unmodified.
+  city merge derived from it; boundary geometry is unmodified.
 - **sc-PDSI program**: Wells, Goddard & Hayes (2004), *J. Climate* 17,
   2335-2351 (methodological citation). The standalone program and its manual
   are distributed by the UNL GreenLeaf Project and are not redistributed

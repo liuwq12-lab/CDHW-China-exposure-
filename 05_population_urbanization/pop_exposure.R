@@ -26,7 +26,7 @@ source("config/config_global.R")
 source(file.path(REPO_ROOT, "config", "city_name_fix.R"))
 
 ## ---------- Function 1: reconcile city names ----------
-## The shapefile truncates long autonomous-prefecture names to six characters.
+## The shapefile truncates long names of autonomous areas to six characters.
 ## Candidates are matched by Levenshtein distance (<= 3); unresolved cases are
 ## handled by the dictionary in config/city_name_fix.R, and non-city features
 ## are removed.

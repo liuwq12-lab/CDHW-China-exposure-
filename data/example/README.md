@@ -8,8 +8,8 @@ and with minimal computation.
 A real (not simulated) subset of the city-by-day series from **BCC-CSM2-MR**,
 one of the 10 main GCMs, historical period 1980-2014, for **three cities**:
 
-- Beijing (municipality), Guangzhou (prefecture-level city), Chengdu
-  (inland prefecture-level city). All three have regular, non-truncated names.
+- Beijing (municipality), Guangzhou, Chengdu (inland city).
+  All three have regular, non-truncated names.
 - `pr_BCC-CSM2-MR_sample.csv` - columns: `name`, `date`, `precipitation_mm_day`
 - `tasmax_BCC-CSM2-MR_sample.csv` - columns: `name`, `date`, `tasmax_celsius`
 - Each file has 38,325 rows (35 years x 3 cities); UTF-8 encoded.

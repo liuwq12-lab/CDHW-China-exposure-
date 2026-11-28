@@ -58,7 +58,7 @@ layout is described below. All paths in the scripts are relative to that root.
   ("Tianditu") administrative-division download service,
   https://cloudcenter.tianditu.gov.cn/administrativeDivision,
   map approval number GS(2024)0650
-- `data/shapefile/city_merge1.*` is the prefecture-level merge built from that
+- `data/shapefile/city_merge1.*` is the city merge built from that
   source; boundary geometry was not modified. Its `name` field truncates long
   names to six characters; the repair dictionary is `config/city_name_fix.R`.
 
