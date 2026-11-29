@@ -2,7 +2,7 @@
 # R/plot_fig7.R
 # ---------------------------------------------------------------------
 # Figure 7: bubble chart of the relative change in the G_abs Gini
-# coefficient (population-weighted Gini of absolute population
+# coefficient (city-equal-weighted Gini of absolute population
 # exposure) of compound drought-heatwave (CDHW) events versus the
 # relative change in total population exposure, under SSP1-2.6.
 #

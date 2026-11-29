@@ -92,7 +92,8 @@ locally built series.
 - Step 05: 15 exposure tables written (ERA5 historical, 10-model-mean
   historical and three SSPs), all with exactly 366 cities, zero NA cells,
   non-negative exposure values and English region labels.
-- Step 06: 366 cities, maximum decomposition residuals 3.81e-06 / 1.53e-05 /
-  3.81e-06 for the two-factor national, three-factor national and regional
+- Step 06: 366 cities, maximum decomposition residuals 7.63e-06 / 7.63e-06 /
+  7.63e-06 for the two-factor national, three-factor national and regional
   decompositions (numerical noise; the decomposition closes; <= 1e-12 of the
-  corresponding dE).
+  corresponding dE). Regional decomposition sums the city-level terms; the
+  absolute-exposure Gini uses the period mean of annual exposure products.

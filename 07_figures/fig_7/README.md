@@ -1,7 +1,7 @@
 # Figure 7 — Reproducible plotting package
 
 Figure 7 of the manuscript: bubble chart of the relative change in
-`G_abs` (population-weighted Gini of absolute population exposure to
+`G_abs` (city-equal-weighted Gini of absolute population exposure to
 compound drought-heatwave, CDHW, events) versus the relative change in
 total population exposure, under **SSP1-2.6** (the first row of the
 full 3 x 3 scenario-by-window layout). One input -> one output:

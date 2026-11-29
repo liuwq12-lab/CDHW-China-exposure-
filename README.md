@@ -42,10 +42,18 @@ intermediate product. The boundaries are:
 | Historical results | The fixed thresholds, the three ERA5 metric tables (1980-2022) and the three 10-model-mean historical tables (1980-2014) are shipped as derived tables. ERA5-Land raw fields are not redistributed. |
 | Population / urbanisation | Historical and SSP population and urbanisation-rate tables are shipped as derived CSVs. `globpop_city_extract.R` illustrates the area-weighted extraction from public grids for a single year; the 1990 column of the historical table was derived separately (see step 5 below). |
 | Steps 05-06 | Fully reproducible from the shipped derived tables without any raw download. |
-| Figure generation | All seven figure scripts are in `07_figures/`. They are plotting-only and ship with simulated example inputs so each runs out of the box. |
+| Figure generation | All seven figure scripts are in `07_figures/`. They are plotting-only and ship with **simulated example inputs** so each runs out of the box. These simulated workbooks demonstrate the plotting layout only; they are kept separate from the analysis-ready tables in `data/processed/`. |
+
+Analyses not included in this release (performed in the source workflow but
+outside the scope of this code package): the IPF reconstruction of
+group-specific populations, the per-GCM spread comparison behind the
+three-Gini robustness figures, the onset-date trend analysis, the warm-season
+sensitivity runs, and the full Table S5 diagnostic battery. The core chain
+(extraction -> CDHW metrics -> exposure -> decomposition -> Gini -> figures)
+is covered as described above.
 
 Steps 05-06 therefore reproduce the exposure, driver-decomposition and Gini
-results **directly from the published derived inputs**. Step 02-04 can be
+results **directly from the shipped derived inputs**. Step 02-04 can be
 exercised end-to-end on the small three-city example in `data/example/`.
 
 ## Repository structure
@@ -193,9 +201,25 @@ layout used in the full production run.
   10-model-mean tables are shipped. `CDHW_metrics.R` can regenerate
   per-GCM metrics from the step 04 merge outputs.
 - **Baseline in step 06**: the 1995-2014 baseline is read from the shipped
-  10-model-mean historical tables, as in the manuscript, so steps 05 and 06
-  reproduce the published exposure and decomposition values directly. The
-  ERA5 tables (a reanalysis) are provided for comparison only.
+  10-model-mean historical tables, as in the manuscript. The ERA5 tables
+  (a reanalysis) are provided for comparison only.
+- **Factor separation (step 06)**: each input is averaged over the 20-year
+  window first, and the period-mean factors are then multiplied; the chained
+  Laspeyres decomposition is applied to each city separately and the city
+  terms are summed. Regional decompositions likewise sum the city terms
+  within each region, rather than first collapsing cities into regional
+  population-weighted means. The six output tables are `w3_nat2.csv`,
+  `w3_nat3.csv`, `w3_reg3.csv`, `w3_gnat.csv`, `w3_grad.csv` and
+  `w3_reg_etot.csv`.
+- **Gini definitions (step 06)**: annual city exposure is
+  `E_i,t = P_i,t x CDHW_i,t`. The absolute-exposure Gini (`Etot`, Figure 7)
+  uses the period mean of these annual exposures, `mean_t(E_i,t)`, as the
+  variable with equal city weights; it is not the product of period-mean
+  factors used in the decomposition. The city-weighted per-capita Gini (`H`)
+  uses the temporal mean of the CDHW characteristic with equal city weights.
+  The population-weighted per-capita Gini (`Hw`) uses the population-normalised
+  exposure `(sum_t E_i,t) / (sum_t P_i,t)` with window population sums as
+  weights. All three are computed nationally and for the six regions.
 
 ## Software
 

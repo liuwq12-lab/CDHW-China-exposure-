@@ -2,36 +2,52 @@
 # factor_separation_gini.R - Factor separation of exposure change and
 # inter-city Gini coefficients.
 #
-# Three future windows (20 years each, consecutive) plus a baseline:
-#   BASE 1995-2014 (baseline for factor separation, see manuscript Methods)
-#   Baseline metrics are read from the shipped 10-model-mean historical
-#   tables (1980-2014), as in the manuscript.
-#   P1   2041-2060 | P2 2061-2080 | P3 2081-2100
-# 2023-2040 is excluded because the early projection segment contains spin-up
-# and version-join artefacts.
+# This script implements the calculation logic described in the manuscript
+# (Methods 2.6-2.7 and Supplementary Texts S6-S7) and used to produce
+# Figures 6-7 and Figures S10-S19.
 #
-# Factor separation (Stein & Alpert 1993):
-#   two-factor   E = P x h      : climate c, population p, interaction cp
-#   three-factor E = P x U x h  : climate c, population p, urbanisation u,
-#                                 pairwise interactions cp/cu/pu, third-order cpu
-#   where U is the urbanisation rate. The residual |sum(components) - dE|
-#   is checked automatically and should be zero up to numerical noise.
+# WINDOWS (20 years each, consecutive, as in the manuscript):
+#   BASE 1995-2014 | P1 2041-2060 | P2 2061-2080 | P3 2081-2100
 #
-# Gini coefficient (between cities): Etot = total population exposure (P x h),
-#   i.e. G_abs in Figure 7, computed nationally and for six regions for the
-#   baseline and each window.
+# FACTOR SEPARATION (Methods 2.6, Text S6; Stein & Alpert 1993):
+#   Each input is averaged over the window FIRST, then the period-mean
+#   factors are multiplied:
+#     two-factor   E = P x h      : climate c, population p, interaction cp
+#     three-factor E = P x U x h  : climate c, population p, urbanisation u,
+#                                   pairwise cp/cu/pu and third-order cpu
+#   A chained Laspeyres decomposition is applied to each city separately and
+#   the city-level terms are then summed. Regional decompositions likewise
+#   sum the city terms within each region; cities are NOT first collapsed
+#   into regional population-weighted means (Figures S10-S15 captions).
+#   The residual |sum(components) - dE| is checked and should be ~0.
 #
-# Outputs (output/decomposition_gini/):
-#   w3_nat2.csv      national two-factor decomposition
-#   w3_nat3.csv      national three-factor decomposition
-#   w3_reg3.csv      regional three-factor decomposition
-#   w3_gnat.csv      national Gini of total exposure
-#   w3_grad.csv      regional Gini of total exposure
-#   w3_reg_etot.csv  regional change in total exposure P x h
+# GINI (Methods 2.7, Text S7). Three weighting/variable schemes, all computed
+# on annual city-level exposure E_i,t = P_i,t x h_i,t built from ensemble-mean
+# CDHW characteristics:
+#   Etot (absolute-exposure Gini) : city-equal weights; variable is the
+#       period-mean ANNUAL EXPOSURE, i.e. mean_t(P_t x h_t). This is the mean
+#       of annual products and is deliberately NOT the product of period-mean
+#       factors used in the decomposition (the two quantities differ; see
+#       Discussion). G_abs in Figure 7.
+#   Eurb                          : city-equal weights; variable is
+#       mean_t(P_t x U_t x h_t), the period-mean annual urban exposure.
+#   H (city-weighted per-capita)  : city-equal weights; variable is H_bar,
+#       the temporal mean of the annual CDHW characteristic h (a per-capita
+#       exposure because E_t/P_t = h_t for a given city and year).
+#   Hw (population-weighted per-capita) : weights = window population sums;
+#       variable = (sum_t E_t) / (sum_t P_t) = period-mean annual exposure /
+#       period-mean population (the population-normalised exposure of S7.1).
+#   P and PU are auxiliary Ginis of period-mean population and urban
+#   population, retained for the published table schema.
+#   Ginis are computed nationally and for the six regions.
 #
-# Region labels in every output file are English and the region column is
-# named `region` in all six tables; the keys below are the literal labels
-# used in the source tables. City names are verbatim join keys.
+# OUTPUTS (output/decomposition_gini/), UTF-8 with BOM, English region labels:
+#   w3_nat2.csv      national two-factor decomposition        (16 columns)
+#   w3_nat3.csv      national three-factor decomposition      (26 columns)
+#   w3_reg3.csv      regional three-factor decomposition      (27 columns)
+#   w3_gnat.csv      national Ginis (six definitions)         (23 columns)
+#   w3_grad.csv      regional Ginis (six definitions)         (23 columns)
+#   w3_reg_etot.csv  regional change in total exposure P x h  ( 7 columns)
 #
 # Usage (from the repository root):
 #   Rscript 06_decomposition_gini/factor_separation_gini.R
@@ -56,7 +72,7 @@ PROC <- file.path(REPO, "data", "processed")
 OUT  <- file.path(REPO, "output", "decomposition_gini")
 dir.create(OUT, recursive = TRUE, showWarnings = FALSE)
 
-HIS         <- file.path(PROC, "historical")     # shipped MME historical metrics
+HIS         <- file.path(PROC, "historical")     # shipped 10-model-mean historical metrics
 REGION_FILE <- file.path(PROC, "ERA5", "ERA5_frequency_1980_2022.csv")
 POP_HIST    <- file.path(PROC, "GlobPOP_China_city_366_1990_2022.csv")
 UR_HIST     <- file.path(PROC, "urban_rate", "historical_rate_1990_2022.csv")
@@ -89,7 +105,6 @@ P <- function(...) {
 
 ## ---------- Helpers ---------------------------------------------------------
 read_wide <- function(path) {
-  ## UTF-8 read; strip a possible BOM from the first column name.
   d <- read.csv(path, check.names = FALSE, fileEncoding = "UTF-8",
                 stringsAsFactors = FALSE)
   names(d) <- sub("^\ufeff", "", names(d))
@@ -98,10 +113,10 @@ read_wide <- function(path) {
 
 year_cols <- function(nms) grep("^X?[0-9]+$", nms, value = TRUE)
 
-to_long <- function(d, value_name) {
+to_long <- function(d, value_name, id_col = "city") {
   yc <- year_cols(names(d))
   out <- d %>%
-    select(all_of(c("city", yc))) %>%
+    select(all_of(c(id_col, yc))) %>%
     pivot_longer(cols = all_of(yc), names_to = "year", values_to = value_name)
   out$year <- as.integer(sub("^X+", "", out$year))
   out[[value_name]] <- as.numeric(out[[value_name]])
@@ -115,15 +130,47 @@ wide <- function(path, years = NULL) {
 }
 
 gini <- function(x) {
-  ## Ranked formula: G = 2*sum(i*x)/(n*sum(x)) - (n+1)/n.
-  x <- sort(as.numeric(x))
-  x <- x[is.finite(x)]
+  ## Ranked formula: G = 2*sum(i*x)/(n*sum(x)) - (n+1)/n; city-equal weights.
+  x <- sort(as.numeric(x)); x <- x[is.finite(x)]
   n <- length(x)
   if (n < 2 || sum(x) <= 0) return(NA_real_)
   i <- seq_len(n)
   2 * sum(i * x) / (n * sum(x)) - (n + 1) / n
 }
 
+gini_w <- function(x, w) {
+  ## Population-weighted Gini. x = variable, w = weights.
+  m <- is.finite(x) & is.finite(w) & (w > 0)
+  x <- as.numeric(x)[m]; w <- as.numeric(w)[m]
+  if (length(x) < 2 || sum(w) <= 0 || sum(w * x) <= 0) return(NA_real_)
+  o <- order(x); x <- x[o]; w <- w[o]
+  W <- sum(w); S <- sum(w * x)
+  Wb <- c(0, head(cumsum(w), -1))
+  Sb <- c(0, head(cumsum(w * x), -1))
+  g <- sum(w * (x * Wb - Sb)) / (W * S)
+  min(1, max(0, g))
+}
+
+## Flatten scalar fields and named result lists into one one-row data frame.
+row <- function(...) {
+  dots <- list(...)
+  nms <- names(dots)
+  if (is.null(nms)) nms <- rep("", length(dots))
+  flat <- list()
+  for (i in seq_along(dots)) {
+    part <- dots[[i]]
+    if (is.data.frame(part)) part <- as.list(part)
+    if (is.list(part)) {
+      flat <- c(flat, part)
+    } else {
+      e <- list(part); names(e) <- nms[i]
+      flat <- c(flat, e)
+    }
+  }
+  as.data.frame(flat, check.names = FALSE, stringsAsFactors = FALSE)
+}
+
+## ---------- Static inputs ---------------------------------------------------
 PH <- wide(POP_HIST, c(1990, 2014)) %>% rename(pop = v)
 UH <- wide(UR_HIST,  c(1990, 2022)) %>% rename(ur = v)
 reg <- read_wide(REGION_FILE) %>%
@@ -133,9 +180,8 @@ reg <- read_wide(REGION_FILE) %>%
     ifelse(is.na(y), as.character(region), y)
   })
 
+## Historical / future hazard metrics (long: city, year, h)
 load_hist <- function(m) {
-  ## Historical CDHW metrics (1990-2014) from the shipped 10-model-mean
-  ## historical tables used for the manuscript baseline.
   fs <- sort(list.files(file.path(HIS, m), pattern = "\\.xlsx$", full.names = TRUE))
   acc <- lapply(fs, function(f) {
     d <- as.data.frame(read_excel(f, .name_repair = "minimal"))
@@ -146,49 +192,64 @@ load_hist <- function(m) {
     summarise(h = mean(h, na.rm = TRUE), .groups = "drop")
 }
 
-load_fut <- function(m, s) {
-  to_long(read_wide(MME(m, s)), "h") %>% select(city, year, h)
-}
+load_fut <- function(m, s) to_long(read_wide(MME(m, s)), "h") %>% select(city, year, h)
 
-agg <- function(df, y0, y1) {
-  ## Window means per city for P (population), H (metric), U (urbanisation).
-  df %>%
+## Annual city panel for a window: P, h, U and the two exposure variables.
+## E   = P x h       (total-population exposure, Methods 2.5.1 Eq. 1)
+## Eurb= P x U x h   (urban-population exposure, Methods 2.5.1)
+annual_panel <- function(h_long, pop_long, ur_long, y0, y1) {
+  h_long %>%
     filter(year >= y0, year <= y1) %>%
+    inner_join(pop_long %>% filter(year >= y0, year <= y1), by = c("city", "year")) %>%
+    inner_join(ur_long  %>% filter(year >= y0, year <= y1), by = c("city", "year")) %>%
+    transmute(city, year, P = pop, H = h, U = ur,
+              E = pop * h, Eurb = pop * ur * h) %>%
+    filter(if_all(all_of(c("P", "H", "U", "E", "Eurb")), ~ is.finite(.)))
+}
+
+## Period-mean factors for the decomposition: average each input first.
+agg <- function(panel) {
+  panel %>%
     group_by(city) %>%
-    summarise(P = mean(pop, na.rm = TRUE),
-              H = mean(h,   na.rm = TRUE),
-              U = mean(ur,  na.rm = TRUE), .groups = "drop") %>%
-    drop_na()
+    summarise(P = mean(P), H = mean(H), U = mean(U), .groups = "drop")
 }
 
-region_agg <- function(g) {
-  ## Aggregate cities to six regions (population-weighted U and H).
-  o <- g %>%
-    left_join(reg %>% select(city, region), by = "city") %>%
-    filter(!is.na(region)) %>%
-    mutate(PU = P * U, HP = P * H) %>%
-    group_by(region) %>%
-    summarise(P = sum(P), PU = sum(PU), HP = sum(HP), n = n(), .groups = "drop") %>%
-    mutate(U = PU / P, H = HP / P) %>%
-    as.data.frame()
-  rownames(o) <- o$region
-  o
+## City-period-mean Gini variables. Etot/Eurb are the period means of the
+## ANNUAL products (mean_t P_t*h_t), NOT the product of period-mean factors.
+gini_vars <- function(panel) {
+  panel %>%
+    group_by(city) %>%
+    summarise(
+      P    = mean(P),
+      PU   = mean(P * U),
+      Etot = mean(E),
+      Eurb = mean(Eurb),
+      H    = mean(H),                       # city-equal per-capita uses H_bar
+      .groups = "drop")
 }
 
-d2 <- function(H0, P0, H1, P1) {
-  ## Two-factor separation: E = P x h, dE = c + p + cp.
+## Population-weighted Gini inputs: variable = sum(E)/sum(P), weight = sum(P).
+hw_vars <- function(panel) {
+  panel %>%
+    group_by(city) %>%
+    summarise(Hw = sum(E) / sum(P), wP = sum(P), .groups = "drop") %>%
+    filter(is.finite(Hw), is.finite(wP), wP > 0)
+}
+
+## Chained Laspeyres decompositions (vectorised over all cities in `b`/`f`).
+d2 <- function(b, f) {
+  H0 <- b$H; P0 <- b$P; H1 <- f$H; P1 <- f$P
   E0 <- H0 * P0; E1 <- H1 * P1
   Ec <- H1 * P0; Ep <- H0 * P1
-  r <- list(c  = sum(Ec - E0), p = sum(Ep - E0),
+  r <- list(c = sum(Ec - E0), p = sum(Ep - E0),
             cp = sum(E1 - Ec - Ep + E0),
             E0 = sum(E0), E1 = sum(E1))
   r$dE <- r$E1 - r$E0
   r
 }
 
-d3 <- function(H0, P0, U0, H1, P1, U1) {
-  ## Three-factor separation: E = P x U x h,
-  ## dE = c + p + u + cp + cu + pu + cpu.
+d3 <- function(b, f) {
+  H0 <- b$H; P0 <- b$P; U0 <- b$U; H1 <- f$H; P1 <- f$P; U1 <- f$U
   E0 <- H0 * P0 * U0; E1 <- H1 * P1 * U1
   Ec <- H1 * P0 * U0; Ep <- H0 * P1 * U0; Eu <- H0 * P0 * U1
   Ecp <- H1 * P1 * U0; Ecu <- H1 * P0 * U1; Epu <- H0 * P1 * U1
@@ -210,104 +271,114 @@ shares <- function(r, keys) {
   as.list(stats::setNames(v, paste0(keys, "_sh")))
 }
 
-## Flatten scalar fields and named result lists into one one-row data frame,
-## preserving the column order of the original tabulation. Iterating over
-## list(...) directly would drop the argument names, so index explicitly.
-row <- function(...) {
-  dots <- list(...)
-  nms <- names(dots)
-  if (is.null(nms)) nms <- rep("", length(dots))
-  flat <- list()
-  for (i in seq_along(dots)) {
-    part <- dots[[i]]
-    if (is.data.frame(part)) part <- as.list(part)
-    if (is.list(part)) {
-      flat <- c(flat, part)             # result / share list: keep inner names
-    } else {
-      e <- list(part); names(e) <- nms[i]
-      flat <- c(flat, e)
-    }
-  }
-  as.data.frame(flat, check.names = FALSE, stringsAsFactors = FALSE)
-}
-
 ## ---------- Main ------------------------------------------------------------
 P("Three-window recalculation: BASE 1995 2014, P1 2041 2060, ",
   "P2 2061 2080, P3 2081 2100")
+P("Gini: Etot/Eurb = period-mean of annual exposure products; ",
+  "H = gini(H_bar); Hw = gini_w(sum(E)/sum(P), sum(P))")
 P(strrep("=", 110))
 
 rowsN2 <- list(); rowsN3 <- list(); rowsR <- list()
 rowsGN <- list(); rowsGR <- list(); rowsET <- list()
 
 for (m in MET) {
-  h <- load_hist(m)
-  ph <- h %>% inner_join(PH, by = c("city", "year")) %>%
-             inner_join(UH, by = c("city", "year"))
-  b_city <- agg(ph, BASE[1], BASE[2])
-  b_reg  <- region_agg(b_city)
-  P(sprintf("\n[%s] baseline cities %d", MT[[m]], nrow(b_city)))
+  h_hist <- load_hist(m)
+  pb_hist <- annual_panel(h_hist, PH, UH, BASE[1], BASE[2])
+  b_agg  <- agg(pb_hist)
+  b_gini <- gini_vars(pb_hist)
+  b_hw   <- hw_vars(pb_hist)
+  P(sprintf("\n[%s] baseline cities %d", MT[[m]], nrow(b_agg)))
 
   for (s in SC) {
     hf <- load_fut(m, s)
-    pf <- hf %>%
-      left_join(wide(POP_SSP(s)) %>% rename(pop = v), by = c("city", "year")) %>%
-      left_join(wide(UR_SSP(s))  %>% rename(ur  = v), by = c("city", "year"))
-
+    pf <- annual_panel(hf, wide(POP_SSP(s)) %>% rename(pop = v),
+                       wide(UR_SSP(s))  %>% rename(ur = v), 2041, 2100)
     for (w in WINS) {
       wn <- w[1]; y0 <- as.integer(w[2]); y1 <- as.integer(w[3])
-      f_city <- agg(pf, y0, y1)
-      j <- b_city %>% inner_join(f_city, by = "city", suffix = c("0", "1")) %>%
-           drop_na()
+      fp <- pf %>% filter(year >= y0, year <= y1)
+      f_agg  <- agg(fp)
+      f_gini <- gini_vars(fp)
+      f_hw   <- hw_vars(fp)
 
-      r2 <- d2(j$H0, j$P0, j$H1, j$P1)
+      ## city-level join of period-mean factors (decomposition)
+      j <- b_agg %>% inner_join(f_agg, by = "city", suffix = c("0", "1")) %>% drop_na()
+
+      ## d2/d3 expect two frames with columns H,P[,U]; build explicitly.
+      b2 <- j %>% transmute(H = H0, P = P0)
+      f2 <- j %>% transmute(H = H1, P = P1)
+      r2 <- d2(b2, f2)
       s2 <- shares(r2, c("c", "p", "cp"))
       rowsN2[[length(rowsN2) + 1L]] <-
         row(metric = m, scen = s, window = wn, y0 = y0, y1 = y1,
             n = nrow(j), r2,
             resid = r2$c + r2$p + r2$cp - r2$dE, s2)
 
-      r3 <- d3(j$H0, j$P0, j$U0, j$H1, j$P1, j$U1)
+      b3 <- j %>% transmute(H = H0, P = P0, U = U0)
+      f3 <- j %>% transmute(H = H1, P = P1, U = U1)
+      r3 <- d3(b3, f3)
       s3 <- shares(r3, c("c", "p", "u", "inter", "cp", "cu", "pu", "cpu"))
       rowsN3[[length(rowsN3) + 1L]] <-
         row(metric = m, scen = s, window = wn, y0 = y0, y1 = y1,
             n = nrow(j), r3,
             resid = r3$c + r3$p + r3$u + r3$inter - r3$dE, s3)
 
-      f_reg <- region_agg(f_city)
-      for (rg in intersect(rownames(b_reg), rownames(f_reg))) {
-        b2 <- b_reg[rg, , drop = FALSE]; f2 <- f_reg[rg, , drop = FALSE]
-        rr <- d3(b2$H, b2$P, b2$U, f2$H, f2$P, f2$U)
+      ## Regional decomposition: sum city-level d3 terms within each region.
+      jr <- j %>% inner_join(reg %>% select(city, region), by = "city") %>% drop_na()
+      for (rg in REG) {
+        q <- jr %>% filter(region == rg)
+        if (nrow(q) == 0) next
+        rb <- q %>% transmute(H = H0, P = P0, U = U0)
+        rf <- q %>% transmute(H = H1, P = P1, U = U1)
+        rr <- d3(rb, rf)
         sr <- shares(rr, c("c", "p", "u", "inter", "cp", "cu", "pu", "cpu"))
         rowsR[[length(rowsR) + 1L]] <-
           row(metric = m, scen = s, window = wn, y0 = y0, y1 = y1,
-              region = rg, n = as.integer(f2$n), rr,
+              unit = rg, n = nrow(q), rr,
               resid = rr$c + rr$p + rr$u + rr$inter - rr$dE, sr)
       }
 
-      ## Regional change in total exposure P x h
-      jr <- b_city %>% inner_join(f_city, by = "city", suffix = c("0", "1")) %>%
-            drop_na() %>%
-            inner_join(reg %>% select(city, region), by = "city") %>%
-            mutate(E0 = P0 * H0, E1 = P1 * H1)
-      gge <- jr %>% group_by(region) %>%
-             summarise(E0 = sum(E0), E1 = sum(E1), .groups = "drop")
-      for (k in seq_len(nrow(gge)))
+      ## Regional change in total exposure P x h (sum of city products).
+      ## E0 uses the BASE window for all future windows (see baseline), which
+      ## is already materialised in b_gini via Etot (period-mean annual E).
+      et0 <- b_gini %>% transmute(city, E0 = Etot)
+      et1 <- f_gini %>% transmute(city, E1 = Etot)
+      et <- et0 %>% inner_join(et1, by = "city") %>%
+        inner_join(reg %>% select(city, region), by = "city") %>%
+        group_by(region) %>% summarise(E0 = sum(E0), E1 = sum(E1), .groups = "drop")
+      for (k in seq_len(nrow(et)))
         rowsET[[length(rowsET) + 1L]] <-
           row(metric = m, scen = s, window = wn,
-              region = gge$region[k], E0 = gge$E0[k], E1 = gge$E1[k],
-              dR = 100 * (gge$E1[k] / gge$E0[k] - 1))
+              region = et$region[k], E0 = et$E0[k], E1 = et$E1[k],
+              dR = 100 * (et$E1[k] / et$E0[k] - 1))
 
-      ## Gini of total exposure (P x h): national + six regions
-      jj <- jr
-      for (rg in c("China", REG)) {
-        q <- if (rg == "China") jj else jj %>% filter(region == rg)
-        g0 <- gini(q$P0 * q$H0); g1 <- gini(q$P1 * q$H1)
-        e <- data.frame(metric = m, scen = s, window = wn, region = rg,
-                        n = nrow(q), G0_Etot = g0, G1_Etot = g1,
-                        dG_Etot = g1 - g0,
-                        check.names = FALSE, stringsAsFactors = FALSE)
-        if (rg == "China") rowsGN[[length(rowsGN) + 1L]] <- e
-        else               rowsGR[[length(rowsGR) + 1L]] <- e
+      ## Ginis: national + six regions, six definitions.
+      g0j <- b_gini %>% inner_join(reg %>% select(city, region), by = "city")
+      g1j <- f_gini %>% inner_join(reg %>% select(city, region), by = "city")
+      w0j <- b_hw   %>% inner_join(reg %>% select(city, region), by = "city")
+      w1j <- f_hw   %>% inner_join(reg %>% select(city, region), by = "city")
+      keys <- c("P", "PU", "Etot", "Eurb", "H", "Hw")
+      emit_gini <- function(rg) {
+        q0 <- if (rg == "China") g0j else g0j %>% filter(region == rg)
+        q1 <- if (rg == "China") g1j else g1j %>% filter(region == rg)
+        z0 <- if (rg == "China") w0j else w0j %>% filter(region == rg)
+        z1 <- if (rg == "China") w1j else w1j %>% filter(region == rg)
+        rec <- list(region = rg, metric = m, scen = s, window = wn,
+                    n = nrow(q0))
+        for (k in c("P", "PU", "Etot", "Eurb", "H")) {
+          g0 <- gini(q0[[k]]); g1 <- gini(q1[[k]])
+          rec[[paste0("G0_", k)]] <- g0
+          rec[[paste0("G1_", k)]] <- g1
+          rec[[paste0("dG_", k)]] <- g1 - g0
+        }
+        g0w <- gini_w(z0$Hw, z0$wP); g1w <- gini_w(z1$Hw, z1$wP)
+        rec$G0_Hw <- g0w; rec$G1_Hw <- g1w; rec$dG_Hw <- g1w - g0w
+        rec
+      }
+      gN <- emit_gini("China")
+      rowsGN[[length(rowsGN) + 1L]] <- row(gN)
+      for (rg in REG) {
+        gr <- emit_gini(rg)
+        rowsGR[[length(rowsGR) + 1L]] <- row(gr)
       }
     }
   }
@@ -316,8 +387,28 @@ for (m in MET) {
 N2 <- bind_rows(rowsN2); N3 <- bind_rows(rowsN3); R3 <- bind_rows(rowsR)
 GN <- bind_rows(rowsGN); GR <- bind_rows(rowsGR); ET <- bind_rows(rowsET)
 
+## Enforce the published column order.
+colN2 <- c("metric","scen","window","y0","y1","n","c","p","cp","E0","E1","dE",
+           "resid","c_sh","p_sh","cp_sh")
+colN3 <- c("metric","scen","window","y0","y1","n","c","p","u","cp","cu","pu","cpu",
+           "E0","E1","inter","dE","resid","c_sh","p_sh","u_sh","inter_sh",
+           "cp_sh","cu_sh","pu_sh","cpu_sh")
+colR3 <- c("metric","scen","window","y0","y1","unit","n","c","p","u","cp","cu","pu",
+           "cpu","E0","E1","inter","dE","resid","c_sh","p_sh","u_sh","inter_sh",
+           "cp_sh","cu_sh","pu_sh","cpu_sh")
+colGN <- c("region","metric","scen","window","n",
+           "G0_P","G1_P","dG_P","G0_PU","G1_PU","dG_PU",
+           "G0_Etot","G1_Etot","dG_Etot","G0_Eurb","G1_Eurb","dG_Eurb",
+           "G0_H","G1_H","dG_H","G0_Hw","G1_Hw","dG_Hw")
+colET <- c("metric","scen","window","region","E0","E1","dR")
+N2 <- N2[, intersect(colN2, names(N2))]
+N3 <- N3[, intersect(colN3, names(N3))]
+R3 <- R3[, intersect(colR3, names(R3))]
+GN <- GN[, intersect(colGN, names(GN))]
+GR <- GR[, intersect(colGN, names(GR))]
+ET <- ET[, intersect(colET, names(ET))]
+
 write_out <- function(d, nm) {
-  ## UTF-8 with BOM, NA as empty field, no row names (portable table format).
   tmp <- tempfile(fileext = ".csv")
   write.csv(d, tmp, row.names = FALSE, na = "", fileEncoding = "UTF-8")
   b <- readBin(tmp, "raw", n = file.size(tmp))
@@ -328,33 +419,26 @@ write_out <- function(d, nm) {
   unlink(tmp)
 }
 outs <- list("w3_nat2.csv" = N2, "w3_nat3.csv" = N3, "w3_reg3.csv" = R3,
-             "w3_gnat.csv" = GN, "w3_grad.csv" = GR,
-             "w3_reg_etot.csv" = ET)
+             "w3_gnat.csv" = GN, "w3_grad.csv" = GR, "w3_reg_etot.csv" = ET)
 for (nm in names(outs)) write_out(outs[[nm]], nm)
 
 P(sprintf("\nMax residuals: %0.2e / %0.2e / %0.2e",
           max(abs(N2$resid)), max(abs(N3$resid)), max(abs(R3$resid))))
 
 ## --------------------------------------------------------------- Summary
-P("\n[NATIONAL, 2-FACTOR] metric  scenario  window       dE      climate%   pop%   inter%")
-for (i in seq_len(nrow(N2))) {
-  r <- N2[i, ]
-  P(sprintf("  %-4s %-8s %-2s %11.3e %7.1f %7.1f %7.1f",
-            MT[[r$metric]], SN[[r$scen]], r$window, r$dE, r$c_sh, r$p_sh, r$cp_sh))
-}
-P("\n[NATIONAL, 3-FACTOR] metric  scenario  window       dE      climate%  pop%  urban%    H*P    H*U    P*U   third   inter%")
+P("\n[NATIONAL, 3-FACTOR] metric  scenario  window       dE      climate%  pop%  urban%  inter%")
 for (i in seq_len(nrow(N3))) {
   r <- N3[i, ]
-  P(sprintf("  %-4s %-8s %-2s %11.3e %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f",
-            MT[[r$metric]], SN[[r$scen]], r$window, r$dE, r$c_sh, r$p_sh, r$u_sh,
-            r$cp_sh, r$cu_sh, r$pu_sh, r$cpu_sh, r$inter_sh))
+  P(sprintf("  %-4s %-8s %-2s %11.3e %7.1f %6.1f %6.1f %6.1f",
+            MT[[r$metric]], SN[[r$scen]], r$window, r$dE,
+            r$c_sh, r$p_sh, r$u_sh, r$inter_sh))
 }
-P("\n[NATIONAL GINI]")
+P("\n[NATIONAL GINI] metric  scenario  window  G0_Etot  G1_Etot   dG_Etot   dG_H   dG_Hw")
 for (i in seq_len(nrow(GN))) {
   r <- GN[i, ]
-  P(sprintf("  %-4s %-8s %-2s  G0 %.3f  G1 %.3f  dG %+.3f",
+  P(sprintf("  %-4s %-8s %-2s  %7.3f  %7.3f  %+7.3f  %+7.3f  %+7.3f",
             MT[[r$metric]], SN[[r$scen]], r$window,
-            r$G0_Etot, r$G1_Etot, r$dG_Etot))
+            r$G0_Etot, r$G1_Etot, r$dG_Etot, r$dG_H, r$dG_Hw))
 }
 
 writeLines(LOG, file.path(OUT, "run_log.txt"), useBytes = TRUE)
